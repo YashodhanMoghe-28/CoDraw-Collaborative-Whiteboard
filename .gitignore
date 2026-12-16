@@ -1,9 +1,7 @@
 .venv/
-venv/
 __pycache__/
 *.pyc
 data/
+node_modules/
 *.log
-*.torn
-
-device.local.json
+.DS_Store

@@ -1,104 +1,79 @@
-"""Durable JSONL WAL: prepared entries and delivery markers; no database."""
-import hashlib
+"""Atomic durable state plus a human-readable JSONL operation-log projection.
+
+state.json is authoritative: leadership epoch, operation history and commit index change
+atomically. operations.jsonl is rebuilt from it after a crash, never the reverse.
+Full-history rewriting is intentionally simple and suitable for classroom demos.
+"""
 import json
 import os
+import time
+import logging
 from pathlib import Path
 
 
-def canonical(value):
-    return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False)
-
-
-def digest(entries):
-    return hashlib.sha256(canonical(entries).encode()).hexdigest()
-
-
-class LogStore:
-    def __init__(self, path):
+class Store:
+    def __init__(self, path, node_id, cluster):
+        """Load this server’s saved board and prevent two processes sharing its directory."""
         self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.entries = []
-        self.repaired_tail_bytes = 0
-        self.committed = 0
-        self.by_op_id = {}
-        if self.path.exists():
-            raw = self.path.read_bytes()
-            # A torn final record was never acknowledged; retain only complete lines.
-            if raw and not raw.endswith(b'\n'):
-                good = raw[:raw.rfind(b'\n') + 1]
-                self.repaired_tail_bytes = len(raw) - len(good)
-                self.path.with_suffix('.torn').write_bytes(raw[len(good):])
-                with self.path.open('wb') as f:
-                    f.write(good); f.flush(); os.fsync(f.fileno())
-                raw = good
-            for line in raw.splitlines():
-                record = json.loads(line)
-                if record['type'] == 'ENTRY':
-                    self._add(record['entry'])
-                elif record['type'] == 'COMMIT':
-                    n = record['seq']
-                    if not self.committed <= n <= len(self.entries):
-                        raise ValueError('Invalid commit marker')
-                    self.committed = n
-                else:
-                    raise ValueError('Unknown WAL record')
+        self.path.mkdir(parents=True, exist_ok=True)
+        self.lockfile = open(self.path / 'node.lock', 'a+b')
+        self.lockfile.seek(0)
+        self.lockfile.write(b'0')
+        self.lockfile.flush()
+        self.lockfile.seek(0)
+        try:
+            if os.name == 'nt':
+                import msvcrt
+                msvcrt.locking(self.lockfile.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self.lockfile, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            self.lockfile.close()
+            raise RuntimeError('Data directory is already used by another process') from exc
+        self.identity = dict(node_id=node_id, cluster=cluster)
+        f = self.path / 'state.json'
+        self.state = json.loads(f.read_text()) if f.exists() else dict(
+            **self.identity, voters=[node_id], epoch=[0, 0], history=[], commit_index=0)
+        # Convert older saved files to the current format without losing strokes.
+        self.state.setdefault('epoch', self.state.pop('promise', [0, 0]))
+        self.state.pop('accepted', None)
+        if any(self.state[k] != v for k, v in self.identity.items()):
+            self.lockfile.close()
+            raise RuntimeError('Stored node ID or cluster differs.')
+        self.save()
 
-    def _add(self, entry):
-        if entry['seq'] != len(self.entries) + 1 or entry['op_id'] in self.by_op_id:
-            raise ValueError('Non-contiguous or duplicate log entry')
-        self.entries.append(entry)
-        self.by_op_id[entry['op_id']] = entry
+    def atomic(self, name, data):
+        """Write to a temporary file, then replace the old file safely."""
+        tmp = self.path / (name + '.tmp')
+        with open(tmp, 'w', encoding='utf-8') as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        # Windows can briefly lock a file. Retry before giving up.
+        for attempt in range(6):
+            try:
+                os.replace(tmp, self.path / name)
+                break
+            except PermissionError:
+                if attempt == 5:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
+        if os.name != 'nt':
+            fd = os.open(self.path, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
 
-    def _write(self, record):
-        with self.path.open('a', encoding='utf-8') as f:
-            f.write(canonical(record) + '\n'); f.flush(); os.fsync(f.fileno())
+    def save(self):
+        """Save the real state first, then the readable JSONL copy."""
+        self.atomic('state.json', json.dumps(self.state, separators=(',', ':')))
+        try:
+            self.atomic('operations.jsonl', ''.join(json.dumps(op) + '\n' for op in self.state['history']))
+        except PermissionError:
+            logging.warning('Readable JSONL copy temporarily locked; state.json saved')
 
-    def append(self, entry):
-        n = entry['seq']
-        if n <= len(self.entries):
-            if self.entries[n - 1] != entry:
-                raise ValueError('Conflicting history; refusing overwrite')
-            return
-        if n != len(self.entries) + 1 or entry['op_id'] in self.by_op_id:
-            raise ValueError('Missing log entry or duplicate ID')
-        self._write({'type': 'ENTRY', 'entry': entry})
-        self._add(entry)
-
-    def commit(self, n):
-        if not self.committed <= n <= len(self.entries):
-            raise ValueError('Invalid commit index')
-        if n > self.committed:
-            self._write({'type': 'COMMIT', 'seq': n})
-            self.committed = n
-
-    def extend(self, entries):
-        if entries[:len(self.entries)] != self.entries:
-            raise ValueError('Recovery history is not a compatible extension')
-        for entry in entries[len(self.entries):]:
-            self.append(entry)
-
-    def install(self, entries):
-        """Replace only an unconfirmed suffix during coordinated recovery."""
-        if entries[:self.committed] != self.entries[:self.committed]:
-            raise ValueError('Recovery would overwrite confirmed history')
-        if entries == self.entries:
-            return
-        ids = set()
-        for n, entry in enumerate(entries, 1):
-            if entry['seq'] != n or entry['op_id'] in ids:
-                raise ValueError('Invalid recovery snapshot')
-            ids.add(entry['op_id'])
-        temp = self.path.with_suffix('.tmp')
-        with temp.open('w', encoding='utf-8') as f:
-            for entry in entries:
-                f.write(canonical({'type': 'ENTRY', 'entry': entry}) + '\n')
-            f.write(canonical({'type': 'COMMIT', 'seq': self.committed}) + '\n')
-            f.flush(); os.fsync(f.fileno())
-        os.replace(temp, self.path)
-        self.entries = list(entries)
-        self.by_op_id = {e['op_id']: e for e in entries}
-
-    def snapshot(self):
-        # Full replay snapshot: intentionally no compaction in this teaching project.
-        entries = list(self.entries)
-        return {'entries': entries, 'committed': self.committed, 'hash': digest(entries)}
+    def close(self):
+        """Release the directory lock."""
+        self.lockfile.close()

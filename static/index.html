@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CoDraw · Shared canvas</title>
+<style>
+:root{font-family:Inter,ui-sans-serif,system-ui,sans-serif;color:#182b32;background:#f1f4f2;font-synthesis:none}*{box-sizing:border-box}body{margin:0}header{height:90px;display:flex;align-items:center;justify-content:space-between;padding:0 32px;background:#fff;border-bottom:1px solid #dce4df}.brand{font-size:28px;letter-spacing:-1.3px;font-weight:750}.brand span{color:#16836b}.eyebrow{font-size:11px;text-transform:uppercase;letter-spacing:2px;color:#74857d;margin-top:4px}.badge{font-size:13px;padding:9px 13px;border-radius:24px;background:#e8f4ee;color:#237259}.badge.off{background:#fff0da;color:#966113}main{max-width:1600px;margin:auto;padding:25px 32px}.top{display:flex;justify-content:space-between;gap:20px;align-items:end;margin-bottom:22px}h1{font-size:24px;margin:0 0 6px;letter-spacing:-.6px}.sub{font-size:13px;color:#65776d}input,button{font:inherit}button{cursor:pointer;border:1px solid #dbe4df;border-radius:8px;background:white;padding:10px 13px;color:#263c32}button:hover{background:#edf6f0}.tool[aria-pressed="true"]{background:#e8f4ee;border-color:#76b6a2;color:#237259}button:focus-visible,input:focus-visible{outline:3px solid #76b6a2}input[type=text]{border:1px solid #dbe4df;border-radius:8px;padding:9px;width:160px}.workspace{display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:20px}.board{background:white;border:1px solid #dce4df;border-radius:14px;overflow:hidden;box-shadow:0 8px 30px #183d2510}.toolbar{display:flex;align-items:center;gap:14px;min-height:64px;padding:12px 18px;border-bottom:1px solid #e4ebe6;flex-wrap:wrap}.label{font-size:12px;color:#64776b}.colors{display:flex;gap:8px}.swatch{height:26px;width:26px;border:3px solid white;border-radius:50%;padding:0;outline:1px solid #dce4df}.swatch.active{outline:2px solid #23876b}.divider{height:26px;width:1px;background:#e0e8e2}.danger{margin-left:auto;color:#9f4c3d}.stage{position:relative;aspect-ratio:16/10;background:#fff;background-image:radial-gradient(#dce5df .7px,transparent .7px);background-size:22px 22px}canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}.foot{display:flex;justify-content:space-between;padding:12px 18px;border-top:1px solid #e4ebe6;font-size:11px;color:#78877d}aside{display:flex;flex-direction:column;gap:16px}.panel{background:#fff;border:1px solid #dce4df;border-radius:12px;padding:20px}.panel h2{font-size:13px;margin:0 0 18px}.row{display:flex;justify-content:space-between;margin:13px 0;font-size:12px;color:#748178}.row b{color:#243d31;font-weight:600}.nodes{display:flex;gap:7px;flex-wrap:wrap}.node{border:1px solid #dfe8e2;border-radius:7px;font-size:11px;padding:8px}.node.leader{background:#e9f5ed;border-color:#a2d4b6;color:#246446}.note{font-size:12px;line-height:1.7;color:#6e7d73}.stat{font-size:34px;letter-spacing:-1px;font-weight:650;color:#1d6e54}#message{min-height:18px;color:#996126;font-size:12px;margin-top:12px}.small{font-size:11px;color:#8b978f}#width{width:75px}#history{font-size:11px;line-height:1.8;color:#758278;max-height:130px;overflow:auto}@media(max-width:850px){header{height:76px;padding:0 18px}main{padding:20px 14px}.workspace{grid-template-columns:1fr}aside{display:grid;grid-template-columns:1fr 1fr}.top{align-items:start}.panel{padding:15px}.eyebrow{font-size:9px}.toolbar{gap:10px}.stage{aspect-ratio:4/3}.foot span:last-child{display:none}}@media(max-width:450px){aside{grid-template-columns:1fr}.top{flex-direction:column}.brand{font-size:24px}}
+</style></head><body>
+<header><div><div class="brand">Co<span>Draw</span><span style="font-size:14px;color:#a0b0a5"> / </span></div><div class="eyebrow">Distributed by design</div></div><div id="badge" class="badge off">● Connecting</div></header>
+<main><div class="top"><div><h1>A shared space for your ideas.</h1><div class="sub">One canvas. Multiple people. An ordered history.</div></div><label class="label">Your name &nbsp;<input id="name" type="text" maxlength="40" placeholder="Guest" aria-label="Your name"></label></div>
+<div class="workspace"><section class="board"><div class="toolbar"><button id="pen" class="tool" aria-pressed="true">Pen</button><button id="eraser" class="tool" aria-pressed="false">Eraser</button><div class="colors" id="colors"></div><label title="Custom colour"><input aria-label="Custom colour" type="color" id="color" value="#203a32" style="width:29px;height:29px;border:0;background:none;padding:0"></label><div class="divider"></div><label class="label">Size <input type="range" id="width" min="1" max="20" value="3" aria-label="Line width"></label><button class="danger" id="clear">Clear canvas</button></div>
+<div class="stage"><canvas id="canvas" aria-label="Shared drawing canvas"></canvas><canvas id="preview" aria-label="Draw here"></canvas></div><div class="foot"><span id="pending">All changes confirmed</span><span>Completed strokes are replicated in order</span></div></section>
+<aside><section class="panel"><h2>Cluster status</h2><div class="row"><span>Connected server</span><b id="server">—</b></div><div class="row"><span>Leader</span><b id="leader">—</b></div><div class="row"><span>Epoch</span><b id="epoch">—</b></div><div class="row"><span>Required ACKs</span><b id="quorum">—</b></div><div class="row"><span>Server role</span><b id="role">—</b></div><div class="label" style="margin:20px 0 10px">DISCOVERED SERVERS</div><div class="nodes" id="nodes"></div></section>
+<section class="panel"><h2>Committed operations</h2><div id="index" class="stat">0</div><div class="small">Same sequence. Same shared board.</div><div id="history" style="margin-top:16px"></div></section><section class="panel note">Draw with your mouse or touch screen. Use the eraser to remove parts of the drawing. Local edits are pending until the cluster confirms them.<br><br>If a server stops, this page tries the other discovered servers automatically.</section></aside></div><div id="message" role="status"></div></main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), c=$('canvas'), preview=$('preview');
+let history=[],pending=new Map(),active=null,ws=null,endpoint=0,connected=false,serverStatus=null;
+let endpoints=[location.origin];
+let tool='STROKE';
+// Switch tools. The same size slider controls the pen and the eraser.
+function selectTool(kind){
+  tool=kind;
+  $('pen').setAttribute('aria-pressed', String(kind==='STROKE'));
+  $('eraser').setAttribute('aria-pressed', String(kind==='ERASE'));
+  preview.style.cursor=kind==='ERASE'?'cell':'crosshair';
+}
+$('pen').onclick=()=>selectTool('STROKE');
+$('eraser').onclick=()=>selectTool('ERASE');
+$('color').oninput=()=>selectTool('STROKE');
+const clusterKey='codraw:'+location.host; // tab-local pending operations; endpoints survive reconnect in this page
+try{for(const op of JSON.parse(sessionStorage.getItem(clusterKey)||'[]'))pending.set(op.op_id,op)}catch{}
+$('name').value=localStorage.getItem('codraw-name')||'Guest';
+$('name').onchange=()=>localStorage.setItem('codraw-name',$('name').value);
+const seeds=new URLSearchParams(location.search).get('nodes');
+if(seeds)for(const p of seeds.split(',')){const url=p.startsWith('http')?p:'http://'+p;if(!endpoints.includes(url))endpoints.push(url)}
+for(const col of ['#203a32','#16836b','#3677cf','#b95869','#e3a43b']){const b=document.createElement('button');b.className='swatch';b.style.background=col;b.title=col;b.setAttribute('aria-label','Pen colour '+col);b.onclick=()=>{selectTool('STROKE');$('color').value=col;document.querySelectorAll('.swatch').forEach(x=>x.classList.remove('active'));b.classList.add('active')};$('colors').append(b)}
+// Keep unconfirmed requests so they can be retried.
+function savePending(){try{sessionStorage.setItem(clusterKey,JSON.stringify([...pending.values()]))}catch{$('message').textContent='Browser storage is full; keep this tab open until changes are confirmed.'}}
+// Give each drawing change its own unique ID.
+function uuid(){if(crypto.randomUUID)return crypto.randomUUID();const b=crypto.getRandomValues(new Uint8Array(16));return [...b].map(x=>x.toString(16).padStart(2,'0')).join('')}
+// Draw or erase one operation. Erasing removes pixels instead of painting white.
+function draw(ctx,op,alpha=1){
+  if(op.kind==='CLEAR'){
+    ctx.clearRect(0,0,c.width,c.height);
+    return;
+  }
+  const d=op.data,p=d.points;
+  if(!p.length)return;
+  const erasing=op.kind==='ERASE';
+  ctx.globalCompositeOperation=erasing?'destination-out':'source-over';
+  ctx.globalAlpha=erasing?1:alpha;
+  ctx.strokeStyle=ctx.fillStyle=erasing?'#000000':d.color;
+  ctx.lineWidth=d.width*c.width/1200;
+  ctx.lineCap=ctx.lineJoin='round';
+  ctx.beginPath();
+  if(p.length===1){
+    ctx.arc(p[0][0]*c.width,p[0][1]*c.height,ctx.lineWidth/2,0,Math.PI*2);
+    ctx.fill();
+  }else{
+    ctx.moveTo(p[0][0]*c.width,p[0][1]*c.height);
+    for(const pt of p.slice(1))ctx.lineTo(pt[0]*c.width,pt[1]*c.height);
+    ctx.stroke();
+  }
+  // Reset the canvas so the next stroke can draw normally.
+  ctx.globalAlpha=1;
+  ctx.globalCompositeOperation='source-over';
+}
+// Replay confirmed operations in order, then show local pending changes.
+// Erasing must use the same canvas as the drawing so it can remove ink.
+function render(){
+  const ctx=c.getContext('2d'),p=preview.getContext('2d');
+  ctx.clearRect(0,0,c.width,c.height);
+  for(const op of history)draw(ctx,op);
+  p.clearRect(0,0,c.width,c.height);
+  for(const op of pending.values()){
+    if(op.kind==='STROKE'||op.kind==='ERASE')draw(ctx,op,.35);
+  }
+  if(active)draw(ctx,active,.6);
+  $('pending').textContent=pending.size?`${pending.size} change(s) awaiting confirmation`:'All changes confirmed';
+}
+// Keep the canvas sharp and redraw when the window changes.
+function resize(){const r=c.getBoundingClientRect(),d=devicePixelRatio||1;c.width=preview.width=Math.round(r.width*d);c.height=preview.height=Math.round(r.height*d);render()}
+new ResizeObserver(resize).observe(c.parentElement);
+// Convert touch or mouse coordinates into values between zero and one.
+function point(e){const r=preview.getBoundingClientRect();return [Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),Math.max(0,Math.min(1,(e.clientY-r.top)/r.height))]}
+preview.onpointerdown=e=>{if(active||e.button>0)return;preview.setPointerCapture(e.pointerId);active={op_id:uuid(),kind:tool,data:{user:$('name').value||'Guest',width:+$('width').value,points:[point(e)]}};if(tool==='STROKE')active.data.color=$('color').value;render()};
+preview.onpointermove=e=>{if(active&&active.data.points.length<5000){active.data.points.push(point(e));render()}};
+// Send a completed stroke when the user lifts the pen.
+function finish(){if(active){enqueue(active);active=null;render()}}
+preview.onpointerup=finish;preview.onpointercancel=()=>{active=null;render()};
+$('clear').onclick=()=>{if(confirm('Clear the shared canvas for everyone?'))enqueue({op_id:uuid(),kind:'CLEAR',data:{user:$('name').value||'Guest'}})};
+// Remember a change before sending it to the server.
+function enqueue(op){pending.set(op.op_id,op);savePending();render();sendPending()}
+// Retry all unconfirmed requests with the same IDs.
+function sendPending(){if(ws&&ws.readyState===1)for(const op of pending.values())ws.send(JSON.stringify(op))}
+// Show the current leader, replicas and commit index in the side panel.
+function update(s){serverStatus=s;for(const e of s.endpoints)if(!endpoints.includes(e))endpoints.push(e);$('server').textContent='#'+s.node_id;$('leader').textContent=s.leader_id?'#'+s.leader_id:'Electing';$('epoch').textContent=s.epoch.join('.');$('quorum').textContent=s.quorum+' / '+s.voters.length;$('role').textContent=s.role.toLowerCase();$('index').textContent=s.commit_index;$('nodes').replaceChildren();for(const id of [...new Set([s.node_id,...s.peers])].sort((a,b)=>a-b)){const n=document.createElement('div');n.className='node'+(id===s.leader_id?' leader':'');n.textContent='#'+id+(id===s.leader_id?' · leader':'')+(!s.voters.includes(id)?' · replica':'');$('nodes').append(n)}const waiting=s.leader_id===null||['CANDIDATE','RECOVERING','WAITING_FOR_QUORUM','RECOVERY_BLOCKED'].includes(s.role)||s.role==='LEADER'&&!s.ready;$('badge').textContent=waiting?'● Waiting for cluster':'● Connected';$('badge').className='badge'+(waiting?' off':'')}
+// Open a WebSocket and try the next known server if the connection closes.
+function connect(){const url=endpoints[endpoint++%endpoints.length].replace(/^http/,'ws')+'/ws';const socket=new WebSocket(url);ws=socket;let timer=setTimeout(()=>socket.close(),3500);socket.onopen=()=>{clearTimeout(timer);connected=true;sendPending()};socket.onmessage=e=>{const m=JSON.parse(e.data);if(m.type==='state'){// Ignore a temporarily lagging replica; committed prefixes never roll back.
+if(m.history.length>=history.length){history=m.history;for(const op of history)pending.delete(op.op_id);savePending();render()}update(m.status);$('history').replaceChildren();for(const op of history.slice(-5).reverse()){const line=document.createElement('div');line.textContent=`#${op.seq}  ${op.kind.toLowerCase()} · ${op.data.user}`;$('history').append(line)}}else if(m.type==='ack'){if(m.ok){$('message').textContent='';// Keep overlay until committed history arrives.
+}else if(m.permanent){pending.delete(m.op_id);savePending();render();$('message').textContent=m.error}else $('message').textContent=m.error}};socket.onerror=()=>socket.close();socket.onclose=()=>{clearTimeout(timer);connected=false;$('badge').textContent='● Reconnecting';$('badge').className='badge off';setTimeout(connect,1000)}}
+setInterval(sendPending,3000);connect();
+</script></body></html>
